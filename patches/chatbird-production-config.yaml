@@ -2,12 +2,18 @@ model:
   provider: anthropic
   default: claude-sonnet-5-6
 
+# Apply high effort to Sonnet conversations only. The fallback keeps its default.
+agent:
+  reasoning_overrides:
+    claude-sonnet-5-6: high
+
 # Text auxiliary tasks inherit model.default; vision is pinned explicitly so
 # it never falls back to another provider's default vision model.
 auxiliary:
   vision:
     provider: anthropic
     model: claude-sonnet-5-6
+    reasoning_effort: high
 
 # Used only when the primary model fails; every new turn tries the primary first.
 # Vision stays pinned above, so image analysis fails instead of failing over.

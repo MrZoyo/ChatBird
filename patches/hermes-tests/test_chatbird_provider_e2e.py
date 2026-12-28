@@ -215,6 +215,7 @@ def test_run_code_downloads_and_deletes_generated_files_with_the_real_sdk(mock, 
     assert result["success"] is True, result
     sent = next(r for r in mock.requests if r["path"].endswith("/messages"))
     assert sent["body"]["model"] == PRIMARY_MODEL
+    assert sent["body"]["output_config"]["effort"] == "high"
     assert result["output"].startswith("1")
     assert len(result["files"]) == 1
     path = result["files"][0].removeprefix("MEDIA:")

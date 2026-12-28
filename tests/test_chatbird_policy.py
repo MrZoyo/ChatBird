@@ -672,13 +672,20 @@ class RunCodeTests(unittest.TestCase):
         self.assertEqual(result["files"], [])
         self.assertEqual(self.requests[0]["tools"], [MODULE._CODE_TOOL])
         self.assertEqual(self.requests[0]["model"], MODULE._CODE_MODEL)
+        self.assertEqual(self.requests[0]["output_config"]["effort"], "high")
 
-    def test_code_and_vision_match_the_production_chat_model(self):
+    def test_production_model_and_reasoning_effort_scope(self):
         mirror = Path(__file__).parents[1] / "patches" / "chatbird-production-config.yaml"
         config = yaml.safe_load(mirror.read_text(encoding="utf-8"))
         chat = config["model"]["default"]
         self.assertEqual(config["auxiliary"]["vision"]["model"], chat)
         self.assertEqual(MODULE._CODE_MODEL, chat)
+        self.assertEqual(config["agent"]["reasoning_overrides"], {chat: "high"})
+        self.assertNotIn("reasoning_effort", config["agent"])
+        self.assertEqual(config["auxiliary"]["vision"]["reasoning_effort"], "high")
+        for name, task in config["auxiliary"].items():
+            if name != "vision" and isinstance(task, dict):
+                self.assertNotIn("reasoning_effort", task, name)
 
     def test_reports_failed_runs(self):
         self.responses = [FakeResponse([run_result(stdout="", stderr="boom", return_code=1)])]

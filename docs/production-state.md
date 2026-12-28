@@ -18,20 +18,37 @@
 | ChatBird 身份提示词 | `/root/.hermes/SOUL.md` |
 | systemd 服务 | `hermes-gateway.service` |
 | 模型 | Anthropic Claude Sonnet 5.6 `claude-sonnet-5-6`（主对话、文本辅助任务、图片分析和代码执行） |
+| 推理强度 | 主对话、图片分析、代码执行用 `high`，标题和摘要沿用模型默认值 |
 | 备用模型 | Xiaomi `mimo-v2.6-flash`（主模型调用失败时切换；图片分析不跟随） |
-| 策略插件 | `chatbird-policy` `1.6.1` |
+| 策略插件 | `chatbird-policy` `1.6.2` |
 | systemd 沙箱 | drop-in `chatbird-sandbox.conf`：系统目录只读、私有 `/tmp`、内存上限 1200M |
 
 生产机只有约 1.6 GiB 内存。只能做定向读取、单文件测试和短日志检查；不要在生产机运行全仓扫描、完整测试套件、高并发构建或无必要升级。不要打印、复制到日志或提交 `/root/.hermes/.env` 的实际值。
 
 本地非敏感配置镜像是 [`../patches/chatbird-production-config.yaml`](../patches/chatbird-production-config.yaml)，环境变量格式参考 [`../.env.example`](../.env.example)。
 
+### 2026-12-28 Sonnet 5.6 推理强度
+
+22:30 CET，两个白名单 Guild 的主对话、图片分析和代码执行改为 `high`。
+主对话按模型设置 `agent.reasoning_overrides.claude-sonnet-5-6`，没有设置全局
+`agent.reasoning_effort`，小米备用模型保持原设置。管理员可在本 Guild 管理频道用
+`/reasoning` 临时覆盖当前会话，用 `reset` 选项恢复配置。
+
+图片分析独立设置 `auxiliary.vision.reasoning_effort`。插件 `chatbird-policy` 1.6.2
+在代码执行请求中显式传 `output_config.effort`。标题、压缩和网页摘要不指定强度，
+沿用 [Sonnet 5.6 默认的 medium](https://platform.claude.com/docs/en/build-with-claude/effort)。
+
+本机 66 项单测和 71 项 Hermes 定向测试通过。用合成内容实测主对话、图片识别和生成 CSV，
+三类请求都带 `high`，标题与压缩请求都未传该字段。网关约 4 秒重连 Discord，未出现新错误。
+备份在 `/root/.hermes/backups/sonnet-5-6-high-20261228T213022Z/`。仅回退推理强度时，
+核对后续变更后恢复该目录备份的配置及两个插件文件，运行配置守卫并重启网关。
+
 ### 2026-12-28 Claude Sonnet 5.6
 
 两个白名单 Guild 共用同一默认模型。配置只改了 `model.default` 和 `auxiliary.vision.model`。
 文本辅助任务继承主模型，`chatbird_run_code` 在插件里独立指定 `_CODE_MODEL`，三处均为
 `claude-sonnet-5-6`。保留小米备用模型。没有改动 Guild 白名单、会话、记忆或凭据。
-沿用 API 默认推理强度，Sonnet 5.6 默认为 `medium`，5.5 默认为 `high`。
+初次切换时沿用 API 默认推理强度，随后按上节记录调整。
 
 Hermes v0.22.5 的自动标题请求会显式关闭思考。[Anthropic 迁移说明](https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6)
 说明 5.6 会拒绝这个参数。新增 [适配补丁](../patches/hermes-sonnet-5-6-thinking.patch)，让原生

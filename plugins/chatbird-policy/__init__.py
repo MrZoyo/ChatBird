@@ -97,7 +97,7 @@ do not try to read its saved copy from disk."""
 _CRON_SESSION_PREFIX = "cron_"
 
 _DISCORD_API = "https://discord.com/api/v10"
-_DISCORD_USER_AGENT = "DiscordBot (https://github.com/MrZoyo/ChatBird, 1.6.1)"
+_DISCORD_USER_AGENT = "DiscordBot (https://github.com/MrZoyo/ChatBird, 1.6.2)"
 _DISCORD_TIMEOUT_SECONDS = 10
 _HISTORY_DEFAULT_MESSAGES = 100
 _HISTORY_MAX_MESSAGES = 200
@@ -668,6 +668,7 @@ def _handle_run_code(params: dict[str, Any], **_: Any) -> str:
         for _request in range(_CODE_MAX_REQUESTS):
             response = client.messages.create(
                 model=_CODE_MODEL,
+                output_config={"effort": "high"},
                 max_tokens=_CODE_MAX_TOKENS,
                 system=_CODE_SYSTEM,
                 messages=messages,
