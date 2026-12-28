@@ -1,6 +1,6 @@
 # ChatBird 生产状态与修改总览
 
-模型与服务状态最后核对：2026-11-02（Europe/Berlin）。其他功能的历史验证日期见各节。
+模型与服务状态最后核对：2026-12-28（Europe/Berlin）。其他功能的历史验证日期见各节。
 
 这份文档是 ChatBird 当前生产部署的非敏感总览，用于在仓库长期休眠后快速恢复上下文。它记录架构、ID 映射、安全边界、Hermes 补丁和验证方式，但不保存 API Key、Bot Token 或其他凭据。
 
@@ -9,7 +9,7 @@
 | 项目 | 当前值 |
 |---|---|
 | SSH 主机别名 | `aliyun-germany`（端口 `22222`；`22` 由云防火墙限制来源 IP） |
-| Hermes 源码 | `/usr/local/lib/hermes-agent-0.22.5`（v0.22.5 加补丁栈，不是 Git 工作树，版本见其中的 `CHATBIRD_RELEASE`） |
+| Hermes 源码 | `/usr/local/lib/hermes-agent-0.22.5`（`CHATBIRD_RELEASE` 记录原发布包，另有下述 Sonnet 5.6 适配补丁） |
 | Python 环境 | 上面目录下的 `venv-3.14.7`，由 systemd drop-in `release.conf` 指定 |
 | 管理命令 | `/usr/local/bin/hermes`，软链接到上面环境的 `bin/hermes` |
 | 旧版本 | `/usr/local/lib/hermes-agent`（v0.17，未改动，回滚用） |
@@ -17,14 +17,43 @@
 | Hermes 环境变量 | `/root/.hermes/.env`，权限应为 `0600` |
 | ChatBird 身份提示词 | `/root/.hermes/SOUL.md` |
 | systemd 服务 | `hermes-gateway.service` |
-| 模型 | Anthropic Claude Sonnet 5.5 `claude-sonnet-5-5`（主模型、文本辅助任务和图片分析） |
+| 模型 | Anthropic Claude Sonnet 5.6 `claude-sonnet-5-6`（主对话、文本辅助任务、图片分析和代码执行） |
 | 备用模型 | Xiaomi `mimo-v2.6-flash`（主模型调用失败时切换；图片分析不跟随） |
-| 策略插件 | `chatbird-policy` `1.6.0` |
+| 策略插件 | `chatbird-policy` `1.6.1` |
 | systemd 沙箱 | drop-in `chatbird-sandbox.conf`：系统目录只读、私有 `/tmp`、内存上限 1200M |
 
 生产机只有约 1.6 GiB 内存。只能做定向读取、单文件测试和短日志检查；不要在生产机运行全仓扫描、完整测试套件、高并发构建或无必要升级。不要打印、复制到日志或提交 `/root/.hermes/.env` 的实际值。
 
 本地非敏感配置镜像是 [`../patches/chatbird-production-config.yaml`](../patches/chatbird-production-config.yaml)，环境变量格式参考 [`../.env.example`](../.env.example)。
+
+### 2026-12-28 Claude Sonnet 5.6
+
+两个白名单 Guild 共用同一默认模型。配置只改了 `model.default` 和 `auxiliary.vision.model`。
+文本辅助任务继承主模型，`chatbird_run_code` 在插件里独立指定 `_CODE_MODEL`，三处均为
+`claude-sonnet-5-6`。保留小米备用模型。没有改动 Guild 白名单、会话、记忆或凭据。
+沿用 API 默认推理强度，Sonnet 5.6 默认为 `medium`，5.5 默认为 `high`。
+
+Hermes v0.22.5 的自动标题请求会显式关闭思考。[Anthropic 迁移说明](https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6)
+说明 5.6 会拒绝这个参数。新增 [适配补丁](../patches/hermes-sonnet-5-6-thinking.patch)，让原生
+Messages API 在此情况下省略 `thinking`，保留 5.5 的既有行为。下次升级 Hermes 时，先核对上游是否已覆盖此行为。
+本次只更新了生产运行所需的 `agent/anthropic_adapter.py`，未重建发布包或升级 SDK。
+
+验证结果
+
+- 本机 66 项 ChatBird 单测通过。锁定的 `bf0203a7` 可应用 9 个补丁和 10 个测试文件。
+  Hermes 的思考参数、供应商与回退、网关和 Discord 权限测试合计 71 项通过。
+  测试运行器的临时副本额外放行了 `CHATBIRD_PLUGIN_DIR`，使测试加载本地插件。
+- 切换前用隔离配置串行调用真实 API。流式回复、合成工具调用与回传、跨轮追问、自动标题、红色 PNG 识别均通过。
+  代码执行返回的 CSV 内容正确，且通过严格媒体发送路径检查。备用模型回退由本地模拟接口验证。
+- 21:06 CET 重启网关，约 5 秒恢复 Discord 连接，`NRestarts=0`。新日志中未见错误，警告在历史记录中均出现过。
+  Discord API 确认两个白名单 Guild 都可访问，72 个全局命令仍在。未向频道发送测试消息。
+- 重启后用已部署的代码和生产配置副本隔离调用 `AIAgent`，主请求一次成功。压缩、标题、网页摘要、
+  后台审阅、图片和代码模型均解析为 5.6，未发现 Discord 会话模型覆盖。
+
+回滚备份在生产机 `/root/.hermes/backups/claude-sonnet-5-6-20261228T200616Z/`。
+先检查后续改动，再定向恢复 `config.yaml` 的两处模型、`plugins/chatbird-policy/` 下的
+`__init__.py` 和 `plugin.yaml`，以及 Hermes 的 `agent/anthropic_adapter.py`。
+运行配置守卫后重启网关，复核 Discord 连接和新日志。
 
 ### 2026-11-02 systemd 沙箱和版本戳
 
@@ -626,6 +655,7 @@ checkout，可用 `scripts/apply-hermes-patches.sh <checkout> --check` 先做无
 | [`../patches/hermes-public-skills-web-extract.patch`](../patches/hermes-public-skills-web-extract.patch) | 公开 Skill 哈希审批、自我改进二次审批与无密钥静态网页提取 |
 | [`../patches/hermes-web-browser-fallback.patch`](../patches/hermes-web-browser-fallback.patch) | `web_search`/`web_extract` 内部受限浏览器回退，不扩大公开工具权限 |
 | [`../patches/hermes-help-center-article-api.patch`](../patches/hermes-help-center-article-api.patch) | 白名单 Zendesk 帮助中心文章在浏览器回退前改读公开文章 API |
+| [`../patches/hermes-sonnet-5-6-thinking.patch`](../patches/hermes-sonnet-5-6-thinking.patch) | 避免向 Sonnet 5.6 发送不支持的关闭思考参数 |
 | [`../patches/hermes-gateway-browser.conf`](../patches/hermes-gateway-browser.conf) | Hermes 服务的本地 Chromium 可执行文件位置 |
 | [`../plugins/chatbird-policy/`](../plugins/chatbird-policy/) | 请求级工具权限、管理员上下文与分层记忆 |
 | [`../patches/hermes-tests/test_discord_chatbird_access.py`](../patches/hermes-tests/test_discord_chatbird_access.py) | 生产 Hermes Discord 定向回归测试 |
@@ -634,7 +664,7 @@ checkout，可用 `scripts/apply-hermes-patches.sh <checkout> --check` 先做无
 | [`../patches/hermes-tests/test_chatbird_provider_e2e.py`](../patches/hermes-tests/test_chatbird_provider_e2e.py) | 真实 SDK 对本地服务器：Key 类型、备用模型、代码执行文件 |
 | [`../tests/test_chatbird_policy.py`](../tests/test_chatbird_policy.py) | 本地策略插件测试 |
 
-生产 Hermes 基线是 `v0.22.5`（`bf0203a7`），应用 `hermes-stack.lock` 列出的 8 个补丁。
+生产 Hermes 基线是 `v0.22.5`（`bf0203a7`），运行时代码包含 `hermes-stack.lock` 列出的 9 个补丁。
 
 这些差异、生产配置、策略插件和测试均以 ChatBird 仓库 `main` 为唯一长期来源；
 `codex/track-hermes-stack` 只是已合并的历史开发分支，不再承载独有内容。

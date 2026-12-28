@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+PRIMARY_MODEL = "claude-sonnet-5-6"
 PLUGIN_DIR = Path(
     os.environ.get("CHATBIRD_PLUGIN_DIR") or Path.home() / ".hermes" / "plugins" / "chatbird-policy"
 )
@@ -47,7 +48,7 @@ class _Mock:
                     if mock.anthropic_error:
                         return self._reply(mock.anthropic_error["status"], mock.anthropic_error["body"])
                     if body.get("stream"):
-                        return self._stream_anthropic()
+                        return self._stream_anthropic(body["model"])
                     return self._reply(200, mock.anthropic_message(body))
                 if self.path.endswith("/chat/completions"):
                     if body.get("stream"):
@@ -80,10 +81,10 @@ class _Mock:
                     (None, "[DONE]"),
                 ])
 
-            def _stream_anthropic(self):
+            def _stream_anthropic(self, model):
                 self._sse([
                     ("message_start", {"type": "message_start", "message": {
-                        "id": "m1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5", "content": [],
+                        "id": "m1", "type": "message", "role": "assistant", "model": model, "content": [],
                         "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}}),
                     ("content_block_start", {"type": "content_block_start", "index": 0,
                                              "content_block": {"type": "text", "text": ""}}),
@@ -155,7 +156,7 @@ def _agent(mock, monkeypatch, tmp_path):
     monkeypatch.setenv("XIAOMI_API_KEY", "xiaomi-test")
     monkeypatch.setenv("XIAOMI_BASE_URL", f"{mock.url}/v1")
     return AIAgent(
-        model="claude-sonnet-5-5", provider="anthropic", api_mode="anthropic_messages",
+        model=PRIMARY_MODEL, provider="anthropic", api_mode="anthropic_messages",
         base_url=mock.url, api_key="sk-ant-usr-testkey", quiet_mode=True, enabled_toolsets=[],
         skip_context_files=True, skip_memory=True, max_iterations=2,
         fallback_model={"provider": "xiaomi", "model": "mimo-v2.6-flash"},
@@ -169,6 +170,7 @@ def test_user_scoped_key_authenticates_with_x_api_key(mock, monkeypatch, tmp_pat
 
     assert result["final_response"] == "PRIMARY_OK"
     sent = next(r for r in mock.requests if r["path"].endswith("/messages"))
+    assert sent["body"]["model"] == PRIMARY_MODEL
     headers = {key.lower(): value for key, value in sent["headers"].items()}
     assert headers["x-api-key"] == "sk-ant-usr-testkey"
     assert "authorization" not in headers
@@ -211,6 +213,8 @@ def test_run_code_downloads_and_deletes_generated_files_with_the_real_sdk(mock, 
     result = json.loads(module._handle_run_code({"task": "plot"}))
 
     assert result["success"] is True, result
+    sent = next(r for r in mock.requests if r["path"].endswith("/messages"))
+    assert sent["body"]["model"] == PRIMARY_MODEL
     assert result["output"].startswith("1")
     assert len(result["files"]) == 1
     path = result["files"][0].removeprefix("MEDIA:")

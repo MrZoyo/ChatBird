@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 
 PLUGIN = Path(__file__).parents[1] / "plugins" / "chatbird-policy" / "__init__.py"
 SPEC = importlib.util.spec_from_file_location("chatbird_policy", PLUGIN)
@@ -670,6 +672,13 @@ class RunCodeTests(unittest.TestCase):
         self.assertEqual(result["files"], [])
         self.assertEqual(self.requests[0]["tools"], [MODULE._CODE_TOOL])
         self.assertEqual(self.requests[0]["model"], MODULE._CODE_MODEL)
+
+    def test_code_and_vision_match_the_production_chat_model(self):
+        mirror = Path(__file__).parents[1] / "patches" / "chatbird-production-config.yaml"
+        config = yaml.safe_load(mirror.read_text(encoding="utf-8"))
+        chat = config["model"]["default"]
+        self.assertEqual(config["auxiliary"]["vision"]["model"], chat)
+        self.assertEqual(MODULE._CODE_MODEL, chat)
 
     def test_reports_failed_runs(self):
         self.responses = [FakeResponse([run_result(stdout="", stderr="boom", return_code=1)])]
